@@ -1,0 +1,27 @@
+{
+  "api_key": "",
+  "model": "gemini-3.1-flash-lite",
+  "write_model": "gemini-3.1-flash-lite",
+  "write_backend": "gemini",
+  "write_preview_card": true,
+  "write_include_screen": true,
+  "fallback_models": [
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite"
+  ],
+  "hotkey": ["ctrl_r"],
+  "write_hotkey": ["shift_r"],
+  "mic_device": "",
+  "sample_rate": 16000,
+  "min_duration_sec": 0.25,
+  "shift_hold_delay_sec": 0.22,
+  "restore_clipboard": true,
+  "custom_vocabulary": [
+    "GitHub",
+    "Docker",
+    "Kubernetes",
+    "PowerShell",
+    "TypeScript",
+    "GraphQL"
+  ]
+}
