@@ -13,6 +13,7 @@ import ctypes
 import ctypes.wintypes as wintypes
 import math
 import os
+import platform
 import re
 import time
 import tkinter as tk
@@ -1421,7 +1422,9 @@ class SettingsWindow:
             text="Gemini Ready" if key_ok else "API Key Needed"
         )
         model_short = self.app.cfg.get("model", "gemini-3.1-flash-lite").replace("gemini-", "")
-        self._sidebar_model_lbl.configure(text=model_short)
+        raw_arch = platform.machine().upper()
+        arch_tag = "ARM64" if "ARM64" in raw_arch else ("x64" if raw_arch in ("AMD64", "X86_64") else raw_arch)
+        self._sidebar_model_lbl.configure(text=f"{model_short}  •  {arch_tag}")
 
     def select_tab(self, tab_id: str) -> None:
         if tab_id not in self._tab_frames:

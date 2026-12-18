@@ -45,7 +45,7 @@ $SrcCs = Join-Path $InstallerDir "RamblerSetup.cs"
 $CscArgs = @(
     "/nologo",
     "/optimize+",
-    "/platform:x64",
+    "/platform:anycpu",
     "/target:winexe",
     "/win32icon:$Icon",
     "/r:System.dll",

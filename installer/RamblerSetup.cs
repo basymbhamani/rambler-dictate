@@ -20,11 +20,16 @@ namespace RamblerSetup
 {
     internal static class Native
     {
+        private const ushort IMAGE_FILE_MACHINE_ARM64 = 0xAA64;
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
         [DllImport("user32.dll")]
         public static extern bool SetProcessDPIAware();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool IsWow64Process2(IntPtr hProcess, out ushort processMachine, out ushort nativeMachine);
 
         public static void ApplyDarkTitleBar(IntPtr hwnd)
         {
@@ -35,15 +40,37 @@ namespace RamblerSetup
             }
             catch { }
         }
+
+        public static bool IsWindowsArm64()
+        {
+            try
+            {
+                ushort procMachine, nativeMachine;
+                if (IsWow64Process2(Process.GetCurrentProcess().Handle, out procMachine, out nativeMachine))
+                {
+                    return nativeMachine == IMAGE_FILE_MACHINE_ARM64;
+                }
+            }
+            catch { }
+
+            string archW64 = (Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? "").ToUpperInvariant();
+            string arch = (Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "").ToUpperInvariant();
+            return archW64 == "ARM64" || arch == "ARM64";
+        }
     }
 
     internal static class Program
     {
         public const string AppName = "Rambler Dictate";
-        public const string AppVersion = "1.0.1";
+        public const string AppVersion = "1.0.2";
         public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\RamblerDictate";
-        public const string PythonInstallerUrl = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe";
+        public const string PythonInstallerUrlX64 = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe";
+        public const string PythonInstallerUrlArm64 = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-arm64.exe";
         public const string ResourceName = "RamblerSetup.payload.zip";
+
+        public static bool IsArm64 { get { return Native.IsWindowsArm64(); } }
+        public static string ArchLabel { get { return IsArm64 ? "ARM64" : "x64"; } }
+        public static string PythonInstallerUrl { get { return IsArm64 ? PythonInstallerUrlArm64 : PythonInstallerUrlX64; } }
 
         [STAThread]
         static void Main(string[] args)
@@ -167,6 +194,7 @@ namespace RamblerSetup
     {
         public string ExePath;
         public string Version;
+        public string Arch;
         public bool IsValid;
     }
 
@@ -231,7 +259,7 @@ namespace RamblerSetup
             };
             var subLbl = new Label
             {
-                Text = "Voice dictation & Claude Quick Write for Windows 10/11  •  v" + Program.AppVersion,
+                Text = "Voice dictation & Claude Quick Write  •  Windows " + Program.ArchLabel + "  •  v" + Program.AppVersion,
                 Font = new Font("Segoe UI", 9f),
                 ForeColor = TextSecondary,
                 AutoSize = true,
@@ -461,15 +489,15 @@ namespace RamblerSetup
             _detectedPython = await Task.Run(() => FindValidPython());
             if (_detectedPython != null && _detectedPython.IsValid)
             {
-                _pythonStatusLbl.Text = "✓  Python " + _detectedPython.Version + " detected (" + _detectedPython.ExePath + ")";
+                _pythonStatusLbl.Text = "✓  Python " + _detectedPython.Version + " (" + _detectedPython.Arch + ") detected";
                 _pythonStatusLbl.ForeColor = SuccessCol;
-                Log("Found Python " + _detectedPython.Version + " at " + _detectedPython.ExePath);
+                Log("Detected Windows " + Program.ArchLabel + "; found Python " + _detectedPython.Version + " (" + _detectedPython.Arch + ") at " + _detectedPython.ExePath);
             }
             else
             {
-                _pythonStatusLbl.Text = "•  Python 3.11+ not found — setup will auto-download & install Python 3.12";
+                _pythonStatusLbl.Text = "•  Python 3.11+ not found — will auto-install Python 3.12 (" + Program.ArchLabel + ")";
                 _pythonStatusLbl.ForeColor = WarnCol;
-                Log("Python 3.11+ with tkinter/venv not found; will auto-install Python 3.12.10.");
+                Log("Detected Windows " + Program.ArchLabel + "; Python 3.11+ not found. Will auto-install Python 3.12.10 (" + Program.ArchLabel + ").");
             }
         }
 
@@ -485,7 +513,7 @@ namespace RamblerSetup
                     return null;
                 }
 
-                string code = "import sys, tkinter, venv; print(sys.executable); print('.'.join(map(str, sys.version_info[:3])))";
+                string code = "import platform, sys, tkinter, venv; print(sys.executable); print('.'.join(map(str, sys.version_info[:3]))); print(platform.machine())";
                 string args = string.IsNullOrEmpty(extraArg)
                     ? "-c \"" + code + "\""
                     : extraArg + " -c \"" + code + "\"";
@@ -506,17 +534,19 @@ namespace RamblerSetup
                     if (!p.WaitForExit(5000) || p.ExitCode != 0) return null;
 
                     string[] lines = stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (lines.Length < 2) return null;
+                    if (lines.Length < 3) return null;
 
                     string resolvedExe = lines[0].Trim();
                     string ver = lines[1].Trim();
+                    string rawArch = lines[2].Trim().ToUpperInvariant();
+                    string normArch = rawArch.Contains("ARM64") ? "ARM64" : (rawArch.Contains("AMD64") || rawArch.Contains("X86_64") ? "x64" : rawArch);
                     if (resolvedExe.ToLowerInvariant().Contains("\\windowsapps\\")) return null;
 
                     Version parsed;
                     if (!Version.TryParse(ver, out parsed)) return null;
                     if (parsed.Major < 3 || (parsed.Major == 3 && parsed.Minor < 11)) return null;
 
-                    return new PythonCandidate { ExePath = resolvedExe, Version = ver, IsValid = true };
+                    return new PythonCandidate { ExePath = resolvedExe, Version = ver, Arch = normArch, IsValid = true };
                 }
             }
             catch
@@ -527,27 +557,42 @@ namespace RamblerSetup
 
         private static PythonCandidate FindValidPython()
         {
+            bool wantArm64 = Program.IsArm64;
             var checkedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            PythonCandidate fallback = null;
 
-            // 1. Try Windows Python Launcher (py.exe) for preferred versions
-            foreach (string verFlag in new[] { "-3.12", "-3.13", "-3.11", "-3" })
+            // 1. Try Windows Python Launcher (py.exe) — prefer native architecture first
+            string[] pyFlags = wantArm64
+                ? new[] { "-3.12-arm64", "-3.13-arm64", "-3.11-arm64", "-3-arm64", "-3.12", "-3.13", "-3.11", "-3" }
+                : new[] { "-3.12-64", "-3.13-64", "-3.11-64", "-3.12", "-3.13", "-3.11", "-3" };
+
+            foreach (string verFlag in pyFlags)
             {
                 var cand = ProbePythonExe("py.exe", verFlag);
-                if (cand != null) return cand;
+                if (cand != null)
+                {
+                    if ((wantArm64 && cand.Arch == "ARM64") || (!wantArm64 && cand.Arch == "x64"))
+                        return cand;
+                    if (fallback == null) fallback = cand;
+                }
             }
 
-            // 2. Try standard install paths (User LocalAppData & Program Files)
+            // 2. Standard install paths (User LocalAppData & Program Files — including -arm64 folders!)
             string localPy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Python");
             string progPy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Python");
             var candidates = new List<string>();
-            foreach (string folder in new[] { "Python312", "Python313", "Python311", "Python314" })
+            string[] folderNames = wantArm64
+                ? new[] { "Python312-arm64", "Python313-arm64", "Python311-arm64", "Python314-arm64", "Python312", "Python313", "Python311", "Python314" }
+                : new[] { "Python312", "Python313", "Python311", "Python314" };
+
+            foreach (string folder in folderNames)
             {
                 candidates.Add(Path.Combine(localPy, folder, "python.exe"));
                 candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), folder, "python.exe"));
                 candidates.Add(Path.Combine(progPy, folder, "python.exe"));
             }
 
-            // 3. Registry PythonCore paths
+            // 3. Registry PythonCore paths (captures both 3.12 and 3.12-arm64)
             foreach (var root in new[] { Registry.CurrentUser, Registry.LocalMachine })
             {
                 try
@@ -581,9 +626,14 @@ namespace RamblerSetup
             {
                 if (!checkedPaths.Add(c)) continue;
                 var probed = ProbePythonExe(c);
-                if (probed != null) return probed;
+                if (probed != null)
+                {
+                    if ((wantArm64 && probed.Arch == "ARM64") || (!wantArm64 && probed.Arch == "x64"))
+                        return probed;
+                    if (fallback == null) fallback = probed;
+                }
             }
-            return null;
+            return fallback;
         }
 
         private void OnCancelClick()
@@ -722,6 +772,13 @@ namespace RamblerSetup
                 throw new Exception("pip failed to install dependencies (exit " + pipRc + "). Check your internet connection and retry.");
             }
 
+            // Verify actual .venv Python architecture
+            var venvInfo = await Task.Run(() => ProbePythonExe(venvPy), ct);
+            if (venvInfo != null)
+            {
+                Log("Verified runtime: Python " + venvInfo.Version + " (" + venvInfo.Arch + ")");
+            }
+
             // 6. Shortcuts & Windows Add/Remove Programs registration
             SetStep("Creating shortcuts and registering uninstaller...", 92);
             await Task.Run(() =>
@@ -771,8 +828,11 @@ namespace RamblerSetup
 
         private async Task<PythonCandidate> EnsurePythonInstalledAsync(CancellationToken ct)
         {
-            SetStep("Downloading Python 3.12.10 from python.org...", 22);
-            string tempPyExe = Path.Combine(Path.GetTempPath(), "python-3.12.10-amd64-rambler.exe");
+            string archLabel = Program.ArchLabel;
+            string pyUrl = Program.PythonInstallerUrl;
+            SetStep("Downloading Python 3.12.10 (" + archLabel + ") from python.org...", 22);
+            Log("Downloading " + pyUrl);
+            string tempPyExe = Path.Combine(Path.GetTempPath(), "python-3.12.10-" + archLabel.ToLowerInvariant() + "-rambler.exe");
             bool downloaded = false;
 
             try
@@ -785,15 +845,15 @@ namespace RamblerSetup
                     {
                         int pct = 22 + (e.ProgressPercentage * 15 / 100);
                         double mb = e.BytesReceived / (1024.0 * 1024.0);
-                        double tot = e.TotalBytesToReceive > 0 ? e.TotalBytesToReceive / (1024.0 * 1024.0) : 25.7;
-                        SetStep(string.Format("Downloading Python 3.12.10 ({0:F1} / {1:F1} MB)...", mb, tot), pct);
+                        double tot = e.TotalBytesToReceive > 0 ? e.TotalBytesToReceive / (1024.0 * 1024.0) : 25.5;
+                        SetStep(string.Format("Downloading Python 3.12.10 {0} ({1:F1} / {2:F1} MB)...", archLabel, mb, tot), pct);
                         if (e.ProgressPercentage / 25 != lastLoggedPct)
                         {
                             lastLoggedPct = e.ProgressPercentage / 25;
                             Log(string.Format("Python download: {0}%", e.ProgressPercentage));
                         }
                     };
-                    await wc.DownloadFileTaskAsync(new Uri(Program.PythonInstallerUrl), tempPyExe);
+                    await wc.DownloadFileTaskAsync(new Uri(pyUrl), tempPyExe);
                     downloaded = File.Exists(tempPyExe) && new FileInfo(tempPyExe).Length > 10 * 1024 * 1024;
                 }
             }
@@ -804,8 +864,8 @@ namespace RamblerSetup
 
             if (downloaded)
             {
-                SetStep("Installing Python 3.12.10 silently (may take ~30s)...", 39);
-                Log("Running Python 3.12.10 silent installer...");
+                SetStep("Installing Python 3.12.10 (" + archLabel + ") silently...", 39);
+                Log("Running Python 3.12.10 (" + archLabel + ") silent installer...");
                 int rc = await RunProcessLoggedAsync(
                     tempPyExe,
                     "/quiet InstallAllUsers=0 PrependPath=1 Include_test=0 Include_tcltk=1",
@@ -822,10 +882,11 @@ namespace RamblerSetup
 
             if (!downloaded)
             {
-                SetStep("Installing Python 3.12 via winget...", 39);
+                string wingetArch = Program.IsArm64 ? "arm64" : "x64";
+                SetStep("Installing Python 3.12 (" + wingetArch + ") via winget...", 39);
                 int wrc = await RunProcessLoggedAsync(
                     "winget.exe",
-                    "install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements",
+                    "install -e --id Python.Python.3.12 --architecture " + wingetArch + " --scope user --silent --accept-package-agreements --accept-source-agreements",
                     Path.GetTempPath(),
                     ct
                 );

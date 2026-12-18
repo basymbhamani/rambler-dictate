@@ -21,11 +21,11 @@ Runs at **0 MB VRAM** (~70 MB RAM) using Google AI Studio's free Gemini Flash-Li
   - **Models & Audio:** API key manager, separate Dictate / Write-for-Me model pickers, Gemini vs. Local Basalt toggle, and microphone device selector.
   - **History & Startup:** Searchable recent dictation history with 1-click copy, plus a *Launch on Windows Startup* toggle.
 
-## Quick Start (Windows 10 / 11)
+## Quick Start (Windows 10 / 11 — x64 & ARM64)
 
-### Option 1: One-Click Installer (Recommended)
-1. Download **`RamblerDictate-Setup.exe`** from the [latest release](https://github.com/basymbhamani/rambler-dictate/releases/latest).
-2. Run it — it automatically detects **Python 3.11+** (or downloads & installs Python 3.12 silently if missing), creates an isolated `.venv`, installs dependencies, and creates your Start Menu shortcut.
+### Option 1: One-Click Universal Installer (Recommended)
+1. Download **`RamblerDictate-Setup.exe`** from the [latest release](https://github.com/basymbhamani/rambler-dictate/releases/latest) (universal **x64 & ARM64 / Snapdragon** build).
+2. Run it — it auto-detects your Windows architecture (`x64` or `ARM64`), detects existing **Python 3.11+** (or downloads & installs the matching **Python 3.12** `amd64` / `arm64` build silently if missing), creates an isolated `.venv` with native wheels, and adds your Start Menu shortcut.
 3. Double-click the terracotta waveform icon in your system tray → **Models & Audio** → paste a free API key from [Google AI Studio](https://aistudio.google.com/apikey) → **Save & Verify**.
 
 ### Option 2: From Source / Zip
