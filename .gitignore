@@ -11,4 +11,7 @@ rambler.log
 *.log
 *.lnk
 *.zip
+*.exe
+dist/
+_stage/
 .env

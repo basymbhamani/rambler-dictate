@@ -23,15 +23,20 @@ Runs at **0 MB VRAM** (~70 MB RAM) using Google AI Studio's free Gemini Flash-Li
 
 ## Quick Start (Windows 10 / 11)
 
+### Option 1: One-Click Installer (Recommended)
+1. Download **`RamblerDictate-Setup.exe`** from the [latest release](https://github.com/basymbhamani/rambler-dictate/releases/latest).
+2. Run it — it automatically detects **Python 3.11+** (or downloads & installs Python 3.12 silently if missing), creates an isolated `.venv`, installs dependencies, and creates your Start Menu shortcut.
+3. Double-click the terracotta waveform icon in your system tray → **Models & Audio** → paste a free API key from [Google AI Studio](https://aistudio.google.com/apikey) → **Save & Verify**.
+
+### Option 2: From Source / Zip
 1. Install **Python 3.11+** (tested on Python 3.12).
-2. Clone this repo or download the latest release zip:
+2. Clone this repo or download the source zip:
    ```powershell
    git clone https://github.com/basymbhamani/rambler-dictate.git
    cd rambler-dictate
    .\install.ps1
    ```
 3. Launch **Rambler Dictate** from the Start Menu (or double-click `RamblerDictate.vbs`).
-4. Double-click the terracotta waveform icon in your system tray → **Models & Audio** → paste a free API key from [Google AI Studio](https://aistudio.google.com/apikey) → **Save & Verify**.
 
 ## Configuration
 
