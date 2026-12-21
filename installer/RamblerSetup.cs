@@ -62,7 +62,7 @@ namespace RamblerSetup
     internal static class Program
     {
         public const string AppName = "Rambler Dictate";
-        public const string AppVersion = "1.0.3";
+        public const string AppVersion = "1.0.4";
         public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\RamblerDictate";
         public const string PythonInstallerUrlX64 = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe";
         public const string PythonInstallerUrlArm64 = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-arm64.exe";

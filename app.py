@@ -409,10 +409,18 @@ def build_wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
 
 
 class WarmGeminiClient:
+    """Maintains a single freshly pre-warmed (unused) TLS socket ready for the next request.
+
+    Never reuses an already-used HTTP/1.1 socket across separate requests, because Google's
+    edge load balancer can drop used keep-alive sockets after a few seconds and stall writes.
+    Instead, `_prewarm()` opens a fresh TCP+TLS socket while the user is speaking (~70ms hidden
+    behind speech), `post_json()` consumes it once, and immediately closes it afterward.
+    """
+
     def __init__(self):
         self._lock = threading.Lock()
         self._conn = None
-        self._last_used = 0.0
+        self._created_at = 0.0
 
     def prewarm_async(self) -> None:
         threading.Thread(target=self._prewarm, daemon=True).start()
@@ -420,14 +428,15 @@ class WarmGeminiClient:
     def _prewarm(self) -> None:
         with self._lock:
             now = time.monotonic()
-            if self._conn is not None and (now - self._last_used) < 15.0 and self._conn.sock is not None:
+            # Keep an unused pre-warmed socket only if opened within the last 10s
+            if self._conn is not None and (now - self._created_at) < 10.0 and self._conn.sock is not None:
                 return
             self._close_locked()
             try:
-                c = http.client.HTTPSConnection(GEMINI_HOST, timeout=8)
+                c = http.client.HTTPSConnection(GEMINI_HOST, timeout=10)
                 c.connect()
                 self._conn = c
-                self._last_used = time.monotonic()
+                self._created_at = time.monotonic()
             except Exception as e:
                 log(f"Prewarm failed: {e}")
 
@@ -438,31 +447,47 @@ class WarmGeminiClient:
             except Exception:
                 pass
             self._conn = None
+            self._created_at = 0.0
+
+    def _take_fresh_conn(self) -> http.client.HTTPSConnection:
+        with self._lock:
+            now = time.monotonic()
+            if self._conn is not None and self._conn.sock is not None and (now - self._created_at) < 10.0:
+                c = self._conn
+                self._conn = None
+                self._created_at = 0.0
+                return c
+            self._close_locked()
+        c = http.client.HTTPSConnection(GEMINI_HOST, timeout=10)
+        c.connect()
+        return c
 
     def post_json(self, path: str, body_bytes: bytes, api_key: str) -> tuple[int, bytes]:
         headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": api_key,
-            "Connection": "keep-alive",
+            "Connection": "close",
         }
-        with self._lock:
-            for attempt in range(2):
-                try:
-                    now = time.monotonic()
-                    if self._conn is None or self._conn.sock is None or (now - self._last_used) >= 15.0:
-                        self._close_locked()
-                        self._conn = http.client.HTTPSConnection(GEMINI_HOST, timeout=8)
-                        self._conn.connect()
-                    self._conn.request("POST", path, body=body_bytes, headers=headers)
-                    resp = self._conn.getresponse()
-                    raw = resp.read()
-                    self._last_used = time.monotonic()
-                    return resp.status, raw
-                except (http.client.HTTPException, OSError) as e:
-                    log(f"Keep-alive retry ({attempt}): {e}")
-                    self._close_locked()
-                    if attempt == 1:
-                        raise
+        for attempt in range(2):
+            conn = None
+            try:
+                conn = self._take_fresh_conn() if attempt == 0 else http.client.HTTPSConnection(GEMINI_HOST, timeout=10)
+                if attempt > 0:
+                    conn.connect()
+                conn.request("POST", path, body=body_bytes, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read()
+                return resp.status, raw
+            except (http.client.HTTPException, OSError) as e:
+                log(f"HTTPS retry ({attempt}): {e}")
+                if attempt == 1:
+                    raise
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
         raise RuntimeError("Failed to connect to Gemini API")
 
 
