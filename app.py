@@ -114,6 +114,7 @@ DEFAULT_CONFIG = {
     "write_include_screen": True,
     "fallback_models": [
         "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
         "gemini-3.5-flash-lite",
     ],
     "hotkey": ["ctrl_r"],
@@ -419,11 +420,11 @@ class WarmGeminiClient:
     def _prewarm(self) -> None:
         with self._lock:
             now = time.monotonic()
-            if self._conn is not None and (now - self._last_used) < 40.0 and self._conn.sock is not None:
+            if self._conn is not None and (now - self._last_used) < 15.0 and self._conn.sock is not None:
                 return
             self._close_locked()
             try:
-                c = http.client.HTTPSConnection(GEMINI_HOST, timeout=25)
+                c = http.client.HTTPSConnection(GEMINI_HOST, timeout=8)
                 c.connect()
                 self._conn = c
                 self._last_used = time.monotonic()
@@ -447,8 +448,10 @@ class WarmGeminiClient:
         with self._lock:
             for attempt in range(2):
                 try:
-                    if self._conn is None or self._conn.sock is None:
-                        self._conn = http.client.HTTPSConnection(GEMINI_HOST, timeout=30)
+                    now = time.monotonic()
+                    if self._conn is None or self._conn.sock is None or (now - self._last_used) >= 15.0:
+                        self._close_locked()
+                        self._conn = http.client.HTTPSConnection(GEMINI_HOST, timeout=8)
                         self._conn.connect()
                     self._conn.request("POST", path, body=body_bytes, headers=headers)
                     resp = self._conn.getresponse()
@@ -464,6 +467,7 @@ class WarmGeminiClient:
 
 
 gemini_client = WarmGeminiClient()
+_model_cooldowns: dict[str, float] = {}  # model -> monotonic expiry timestamp after 503/429
 
 
 def list_flash_lite_models(api_key: str) -> list[str]:
@@ -502,7 +506,11 @@ def _call_gemini_multimodal(
         )
 
     primary = cfg.get(model_key, "gemini-3.1-flash-lite")
-    candidates = [primary] + [m for m in (cfg.get("fallback_models") or []) if m != primary]
+    all_candidates = list(dict.fromkeys([primary] + list(cfg.get("fallback_models") or []) + ["gemini-3-flash-preview", "gemini-3.5-flash-lite"]))
+    now_ts = time.monotonic()
+    healthy = [m for m in all_candidates if _model_cooldowns.get(m, 0.0) <= now_ts]
+    cooling = [m for m in all_candidates if _model_cooldowns.get(m, 0.0) > now_ts]
+    candidates = healthy + cooling
 
     last_err = None
     for model in candidates:
@@ -525,13 +533,17 @@ def _call_gemini_multimodal(
                 "generationConfig": gen_cfg,
             }
             body = json.dumps(payload).encode("utf-8")
+
             try:
                 status, raw = gemini_client.post_json(path, body, api_key)
             except Exception as e:
-                last_err = str(e)
-                raise RuntimeError(f"Network error: {e}")
+                last_err = f"Network error ({model}): {e}"
+                log(last_err)
+                _model_cooldowns[model] = time.monotonic() + 30.0
+                break
 
             if status == 200:
+                _model_cooldowns.pop(model, None)
                 res = json.loads(raw.decode("utf-8"))
                 parts = (
                     res.get("candidates", [{}])[0]
@@ -549,9 +561,16 @@ def _call_gemini_multimodal(
                 continue
             if status == 404:
                 last_err = f"Model {model} not found"
+                _model_cooldowns[model] = time.monotonic() + 300.0
+                break
+            if status in (500, 502, 503, 504):
+                last_err = f"Gemini overloaded (HTTP {status})"
+                _model_cooldowns[model] = time.monotonic() + 180.0
                 break
             if status == 429:
-                raise RuntimeError("Rate limit hit (429)")
+                last_err = "Rate limit hit (429)"
+                _model_cooldowns[model] = time.monotonic() + 180.0
+                break
             if status in (401, 403):
                 raise RuntimeError("Invalid Gemini API key")
             raise RuntimeError(f"Gemini error HTTP {status}")
@@ -1129,10 +1148,6 @@ class RamblerApp:
             else:
                 text, used_model = transcribe_with_gemini(wav_bytes, self.cfg)
                 elapsed = time.monotonic() - t0
-                if used_model and used_model != self.cfg.get("model"):
-                    self.cfg["model"] = used_model
-                    save_config(self.cfg)
-                    self._refresh_tray_menu()
                 if not text:
                     self.ui_queue.put(("hide", None))
                     return

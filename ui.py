@@ -2030,7 +2030,7 @@ class SettingsWindow:
 
         cur_model = self.app.cfg.get("model", "gemini-3.1-flash-lite")
         cur_wmodel = self.app.cfg.get("write_model", cur_model)
-        models = list(dict.fromkeys([cur_model, cur_wmodel, "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"] + (self.app.cfg.get("fallback_models") or [])))
+        models = list(dict.fromkeys([cur_model, cur_wmodel, "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-3.5-flash-lite"] + (self.app.cfg.get("fallback_models") or [])))
 
         # Dictate model row
         r1 = ctk.CTkFrame(mod_card, fg_color="transparent")
